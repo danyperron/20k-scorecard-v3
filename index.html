@@ -243,6 +243,11 @@ h1 span{color:var(--muted);font-weight:600}
 .pchip .pnm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pchip .pstat{font:600 11px var(--num);color:var(--muted);white-space:nowrap}
 .pchip.on .pstat{color:var(--accent)}
+/* Champ « Reprendre un code de partie » (saisie 4 chiffres + bouton). */
+.codejoin{display:flex;gap:8px;align-items:center;margin-top:4px}
+.codeput{flex:1;min-width:0;font:700 20px var(--num);letter-spacing:.25em;text-align:center;background:var(--surface-2);
+  border:1.5px solid var(--line);border-radius:11px;padding:10px;color:var(--fg)}
+.codeput:focus{outline:none;border-color:var(--accent)}
 /* Ordre de jeu (sélection d'une partie Table) : liste des joueurs choisis, réordonnable. */
 .orderlist{display:flex;flex-direction:column;gap:6px;margin-top:4px}
 .oitem{display:flex;align-items:center;gap:10px;background:var(--surface);border:1px solid var(--line);border-radius:11px;padding:8px 10px}
@@ -910,7 +915,7 @@ h1 span{color:var(--muted);font-weight:600}
 
   const KEY = '20k-scorecard-v1';
   const KEY_DES = '20k-scorecard-v1-des';
-  const VERSION = '3.85';
+  const VERSION = '3.86';
 
   // dice-mode motors
   const D = window.DiceEngine;
@@ -2842,7 +2847,11 @@ function olAskStats() {
       case 'ocreate': OL.error = ''; if (!olHaveProfile()) { OL.error = 'Sélectionnez votre joueur (Mon joueur) avant de créer.'; render(); break; } olConnect('create'); break;
       case 'ojoin': OL.error = ''; if (!olHaveProfile()) { OL.error = 'Sélectionnez votre joueur (Mon joueur) avant de rejoindre.'; render(); break; } olConnect('join'); break;
       case 'ojoincode': OL.error = ''; if (!olHaveProfile()) { OL.error = 'Sélectionnez votre joueur (Mon joueur) avant de rejoindre.'; render(); break; }
-        OL.order = String(v == null ? '' : v).slice(0, 4); OL.error = ''; olConnect('join'); break;
+        // v = code pendant la liste des parties ouvertes ; sinon on prend le code saisi
+        // dans le champ « Entrer un code » (rempli via l'input id="o-code" -> OL.order).
+        OL.order = (v != null && v !== '') ? String(v).slice(0, 4) : (OL.order || '').slice(0, 4);
+        if (OL.order.length !== 4) { OL.error = 'Entrez un code à 4 chiffres.'; render(); break; }
+        OL.error = ''; olConnect('join'); break;
       case 'ocodetoggle': OL.showCodeInput = !OL.showCodeInput; render(); break;
       case 'opendingleave': olDisconnect(); DS.screen = 'setup-des'; break;
       case 'oaccept': {   // l'HÔTE accepte un joueur en attente (v = rs)
@@ -3083,6 +3092,16 @@ function viewOStats() {
             }).join('')}</div>`
           : '<p class="dsub">Aucune partie ouverte pour le moment. Crée-en une ci-dessous.</p>'}
         ${!olHaveProfile() ? '<p class="dsub" style="color:#c0392b">Choisissez d\'abord votre joueur ci-dessus pour rejoindre.</p>' : ''}
+      </div>
+      <div><h2>Reprendre un code de partie</h2>
+        <p class="dsub">Si tu as quitté une partie en cours (ex. partie #4193) et qu'elle n'apparaît
+          plus dans la liste, saisis son code à 4 chiffres pour la reprendre.</p>
+        <div class="codejoin">
+          <input id="o-code" class="codeput" type="text" inputmode="numeric" maxlength="4" autocomplete="off"
+            placeholder="Code 4 chiffres" value="${esc(OL.order || '')}" aria-label="Code de la partie" />
+          <button class="act ok mini" data-a="ojoincode" ${!olHaveProfile() ? 'disabled' : ''}>Reprendre</button>
+        </div>
+        ${!olHaveProfile() ? '<p class="dsub" style="color:#c0392b">Choisissez d\'abord votre joueur ci-dessus.</p>' : ''}
       </div>
       <div><h2>Créer une partie</h2>
         ${!olHaveProfile() ? '<p class="dsub" style="color:#c0392b">Choisissez d\'abord votre joueur ci-dessus.</p>' : ''}
