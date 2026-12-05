@@ -910,7 +910,7 @@ h1 span{color:var(--muted);font-weight:600}
 
   const KEY = '20k-scorecard-v1';
   const KEY_DES = '20k-scorecard-v1-des';
-  const VERSION = '3.84';
+  const VERSION = '3.85';
 
   // dice-mode motors
   const D = window.DiceEngine;
@@ -1526,8 +1526,8 @@ h1 span{color:var(--muted);font-weight:600}
       osc.start(t); osc.stop(t + dur + 0.05);
     } catch (e) {}
   }
-  // Son « c'est à toi » (double ding ascendant) + annonce vocale, joué quand le tour
-  // nous revient en ligne. Mode écourté si le son est coupé (S.sound === false).
+  // Son « c'est à toi » (double ding ascendant) + annonce vocale : « À toi de jouer »,
+  // et si peu de points restants (≤ SAY_REMAINING = 1500), annonce « il te reste X ».
   function playYourTurn() {
     if (S.sound === false) return;
     const a = audio(); if (!a) return;
@@ -1538,7 +1538,12 @@ h1 span{color:var(--muted);font-weight:600}
     } catch (e) {}
     if (!('speechSynthesis' in window)) return;
     try {
-      const u = new SpeechSynthesisUtterance('À vous de jouer');
+      let text = 'À vous de jouer';
+      if (OL.g && OL.g.players && OL.myIndex >= 0) {
+        const rest = DES_TARGET - (OL.g.players[OL.myIndex].score || 0);
+        if (rest <= SAY_REMAINING && rest > 0) text = `À vous de jouer. Il vous reste ${E.fmt(rest)} points`;
+      }
+      const u = new SpeechSynthesisUtterance(text);
       u.lang = 'fr-FR'; u.rate = 1.05; u.volume = 0.9;
       window.speechSynthesis.cancel();
       window.speechSynthesis.speak(u);
@@ -3152,7 +3157,7 @@ function viewOStats() {
       : (OL.myTurn
           ? `<div class="dmsg good">🎲 C'est à <b>vous</b> : lancez les dés ci-dessous.</div>`
           : `<div class="dmsg">🎲 Au tour de <b>${esc(g.names[g.current] || '?')}</b>…</div>`);
-    const turnArea = OL.myTurn ? viewOMyTurn() : (g.turn && g.turn.type === 'rolling' ? showOTurn(g.turn) : '');
+    const turnArea = OL.myTurn ? viewOMyTurn() : (g.turn ? showOTurn(g.turn) : '');
     const jlog = (g.log || []).slice().reverse();
     // Bannière « tirage au sort » : affiche l'ordre de jeu décidé au démarrage, tant que la
     // partie n'a pas de points (début). On montre dès le joueur courant.
@@ -3312,9 +3317,11 @@ function viewOStats() {
     if (t.type !== 'rolling') return '';
     const curJet = t.lancers || 1;
     const keptCur = (t.kept || []);
+    // Dés tenus de l'autre joueur : cumul des jets précédents (OL.g.keptByRoll) + jet courant.
+    const keptHtml = (g.keptByRoll || []).reduce((acc, gr) => acc.concat((gr.dice || [])), []);
+    // Les dés du jet courant : tenus (kept) colorés, sinon gris.
     const current = (t.inHand || []).map(v => ({ v, jet: curJet, kept: keptCur.includes(v) }));
-    const keptHtml = (OL.keptByRoll || []).reduce((acc, gr) => acc.concat((gr.dice || []).map(v => ({ v, jet: gr.jet, kept: true }))), []);
-    const keptBlock = keptHtml.length ? `<div class="dgroup"><small>Dés tenus (${keptHtml.length})</small><div class="div">${keptHtml.map(die).join('')}</div></div>` : '';
+    const keptBlock = keptHtml.length ? `<div class="dgroup"><small>Dés tenus (${keptHtml.length})</small><div class="div">${keptHtml.map(v => ({ v, jet: 0, kept: true })).map(die).join('')}</div></div>` : '';
     const comb = (t.combinaison && t.combinaison !== 'unités') ? ` · <b>${esc(t.combinaison)}</b>` : '';
     return `<div class="dgrid">${keptBlock}
       <div class="dgroup"><small>${esc(who)} · lancer n°${curJet} : ${fmt(t.gained || 0)} pts${comb}</small><div class="div">${current.map(die).join('')}</div></div>
