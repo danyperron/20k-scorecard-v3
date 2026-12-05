@@ -910,7 +910,7 @@ h1 span{color:var(--muted);font-weight:600}
 
   const KEY = '20k-scorecard-v1';
   const KEY_DES = '20k-scorecard-v1-des';
-  const VERSION = '3.83';
+  const VERSION = '3.84';
 
   // dice-mode motors
   const D = window.DiceEngine;
@@ -1524,6 +1524,24 @@ h1 span{color:var(--muted);font-weight:600}
       gain.gain.exponentialRampToValueAtTime(0.0001, t + dur);
       osc.connect(lp); lp.connect(gain); gain.connect(a.destination);
       osc.start(t); osc.stop(t + dur + 0.05);
+    } catch (e) {}
+  }
+  // Son « c'est à toi » (double ding ascendant) + annonce vocale, joué quand le tour
+  // nous revient en ligne. Mode écourté si le son est coupé (S.sound === false).
+  function playYourTurn() {
+    if (S.sound === false) return;
+    const a = audio(); if (!a) return;
+    try {
+      const t = a.currentTime + 0.02;
+      tone(a, 'sine', 660, t, 0.14, 0.22);          // do
+      tone(a, 'sine', 880, t + 0.18, 0.2, 0.22);     // mi  -> « à toi »
+    } catch (e) {}
+    if (!('speechSynthesis' in window)) return;
+    try {
+      const u = new SpeechSynthesisUtterance('À vous de jouer');
+      u.lang = 'fr-FR'; u.rate = 1.05; u.volume = 0.9;
+      window.speechSynthesis.cancel();
+      window.speechSynthesis.speak(u);
     } catch (e) {}
   }
   function tone(a, type, freq, start, dur, vol) {
@@ -2337,6 +2355,7 @@ h1 span{color:var(--muted);font-weight:600}
     g: null, seq: 0, error: '', myTurn: false, turnProxy: null, lastSeq: 0, keepError: false,
     order: '', stealGain: 0, keptByRoll: [], leaving: false, profile: null, stealSource: -1,
     logAll: false,
+    wasMyTurn: false, myTurnPrimed: false,   // son « c'est à toi » quand le tour nous revient
     stats: { byName: {}, byId: {}, games: [] },
     parties: [], pendingReq: false, showCodeInput: false, pending: [], statsDetail: -1,
     playerDetail: -1,   // index du joueur sélectionné dans roster.players pour ses stats détaillées
@@ -2653,6 +2672,7 @@ h1 span{color:var(--muted);font-weight:600}
     try { if (OL.ws) OL.ws.close(); } catch (e) {}
     OL.ws = null; OL.connected = false; OL.myIndex = -1; OL.code = ''; OL.members = [];
     OL.g = null; OL.myTurn = false; OL.turnProxy = null; OL.leaving = false;
+    OL.wasMyTurn = false; OL.myTurnPrimed = false;   // reset du son « c'est à toi » par partie
     olStopReconnect();
     olStopRosterPoll();
     olStopPartyPoll();
@@ -2766,14 +2786,22 @@ function olAskStats() {
   }
   function refreshMyTurn() {
     if (!OL.g) { OL.myTurn = false; return; }
+    const prev = OL.myTurn && OL.myTurnPrimed;
     OL.myTurn = (OL.myIndex === OL.g.current) && OL.g.winner === null;
+    // Son « c'est à toi » : quand le tour nous REVIENT pendant une partie démarrée.
+    // On arme seulement après le premier état de partie démarrée (pas pendant la config),
+    // et on ne sonne qu'à la transition « pas à moi → à moi ».
+    if (OL.g.started) {
+      if (!OL.myTurnPrimed || (OL.myTurn && !prev)) playYourTurn();
+      OL.myTurnPrimed = true;
+    }
     // Si ce n'est plus notre tour (ou partie passée), on nettoie l'état local d'un vol/lancer
     // pour éviter qu'un vol « en cours » fantôme ne s'affiche au prochain tour (bug cellulaire).
     if (!OL.myTurn) {
       OL.stealSource = -1; OL.stealGain = 0;
-      // on garde turnProxy seulement si on est en plein lancer et que c'est notre tour ; ici on le nettoie.
     }
     if (OL.g.winner !== null) OL.stealSource = -1;
+    OL.wasMyTurn = OL.myTurn;
   }
   function onlineCount() { return OL.members.filter(m => m.online !== false).length; }
   // Empêche de choisir un joueur DÉJÀ présent dans la partie (évite 2 fois la même personne).
