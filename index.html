@@ -901,7 +901,7 @@ h1 span{color:var(--muted);font-weight:600}
 
   const KEY = '20k-scorecard-v1';
   const KEY_DES = '20k-scorecard-v1-des';
-  const VERSION = '3.80';
+  const VERSION = '3.81';
 
   // dice-mode motors
   const D = window.DiceEngine;
@@ -984,10 +984,17 @@ h1 span{color:var(--muted);font-weight:600}
   }
   function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} }
 
-  // Cette version est dédiée au jeu de dés : le mode tableau est retiré de l'UI.
-  // On fixe toujours le mode dés (le stockage garde de la place pour plus tard).
+  // L'accueil par défaut de la partie locale est le Tableau (saisie manuelle des
+  // scores). Le mode dés reste accessible via le bouton « Avec dés ». Le choix
+  // persiste entre sessions (clé locale séparée) — le dés n'est plus imposé.
   const KEY_MODE = '20k-scorecard-mode';
-  let MODE = 'des';
+  let MODE = (function () {
+    try {
+      const m = localStorage.getItem(KEY_MODE);
+      if (m === 'des' || m === 'table') return m;
+    } catch (e) {}
+    return 'table';
+  })();
   function saveMode() { try { localStorage.setItem(KEY_MODE, MODE); } catch (e) {} }
 
   let S = load() || fresh();
@@ -1254,7 +1261,7 @@ h1 span{color:var(--muted);font-weight:600}
         if (!DS.screen || DS.screen === 'setup-des') DS.screen = 'setup-des';
         break;
       case 'gotab':      // depuis le mode dés -> mode tableau
-        MODE = 'tab'; saveMode();
+        MODE = 'table'; saveMode();
         S.screen = 'setup';
         break;
       case 'count': DS.count = +v; saveDes(); break;
@@ -1635,8 +1642,19 @@ h1 span{color:var(--muted);font-weight:600}
 
   // ---- Actions -----------------------------------------------------------
   const GAME_ACTIONS = { add: 1, vol: 1, clear: 1, pass: 1, submit: 1, undo: 1, redo: 1 };
+  // Actions communes (répertoire / en ligne / bascule de mode) : elles sont
+  // gérées par dAct ; `act` y délègue pour qu'elles fonctionnent aussi quand on
+  // clique dessus depuis un écran Tableau (accueil ou partie en cours).
+  const DACT_COMMON = new Set([
+    'godes', 'gotab', 'roster', 'online', 'ostats',
+    'ocreate', 'ojoin', 'orejoin', 'ostart', 'orestart', 'oleave',
+    'obank', 'olost', 'oroll', 'ovol', 'refreshstats', 'odetail',
+    'ostatsback', 'oplayer', 'oplayerback', 'logtoggle', 'oinput', 'osetp',
+    'ojoincode', 'ocodetoggle', 'opendingleave', 'oaccept', 'orefuse', 'ogame'
+  ]);
 
   function act(a, v) {
+    if (DACT_COMMON.has(a)) { dAct(a, v); return; }
     let moved = false;
     pulseVol = false;
 
@@ -1739,6 +1757,9 @@ h1 span{color:var(--muted);font-weight:600}
         <li>Objectif exact : <b>${fmt(TARGET)}</b></li>
       </ul>
       <button class="go${confirmStart ? ' danger' : ''}" data-a="start">${confirmStart ? 'Remplacer la partie en cours ?' : resume ? 'Nouvelle partie' : 'Commencer le jeu'}</button>
+      <button class="act slate" data-a="roster" style="width:100%">👥 Gérer les joueurs · répertoire</button>
+      <button class="act slate" data-a="online" style="width:100%">🌐 Jouer en ligne (parties & historique en ligne)</button>
+      <button class="linkbtn" style="margin-top:6px" data-a="ostats">📊 Mes parties terminées en ligne</button>
       <p class="version">Version ${VERSION}</p>
     </div></div>`;
   }
@@ -2047,6 +2068,10 @@ h1 span{color:var(--muted);font-weight:600}
     const goDisabled = sel.length < 2;
     return `<div class="app"><div class="setup">
       <h1>20K <span>aux dés</span></h1>
+      <div class="modes">
+        <button class="mode" data-a="gotab">Tableau</button>
+        <button class="mode" aria-pressed="true">Avec dés</button>
+      </div>
       ${resume ? `<button class="resume" data-a="dresume">
         <span class="rt"><b>Reprendre la partie en cours</b>
         <small>${lead}${DS.players.length > 4 ? ' …' : ''}</small></span>${ICON.chev}
@@ -3201,13 +3226,33 @@ function viewOStats() {
 
   const root = document.getElementById('root');
   function render() {
-    // Cette version est dédiée au jeu de dés (mode tableau retiré de l'UI) :
-    // la page principale est l'écran dés (accueil sans partie, ou jeu en cours).
-    if (!inDesMode()) { MODE = 'des'; saveMode(); if (!DS.screen) DS.screen = 'setup-des'; }
-    root.innerHTML = DS.screen === 'game-des' ? viewGameDes() : DS.screen === 'dethist' ? viewDesHist()
-    : DS.screen === 'roster' ? viewRoster()
-    : DS.screen === 'ojoin' ? viewOJoin() : DS.screen === 'host' ? viewOHost() : DS.screen === 'ogame' ? viewOGame()
-    : DS.screen === 'ostats' ? viewOStats() : viewSetupDes();
+    // Routage selon le mode : « table » = saisie manuelle (écrans S), « des »
+    // = jeu aux dés (écrans DS). Les écrans communs (répertoire et en ligne)
+    // restent accessibles dans les deux modes via DS.screen.
+    const common = DS.screen === 'roster' ? viewRoster()
+      : DS.screen === 'ojoin' ? viewOJoin()
+      : DS.screen === 'host' ? viewOHost()
+      : DS.screen === 'ogame' ? viewOGame()
+      : DS.screen === 'ostats' ? viewOStats()
+      : null;
+    let html;
+    if (MODE === 'table') {
+      // Écrans du Tableau (saisie manuelle standard) : accueil ou partie en cours.
+      if (common) html = common;
+      else {
+        html = (S.screen === 'game' ? viewGame() : viewSetup());
+        if (sheet === 'log' && S.screen === 'game') html += viewSheet();
+      }
+    } else {
+      // Mode dés (comportement historique, intact).
+      if (common) html = common;
+      else {
+        html = DS.screen === 'game-des' ? viewGameDes()
+          : DS.screen === 'dethist' ? viewDesHist()
+          : viewSetupDes();
+      }
+    }
+    root.innerHTML = html;
     const panel = document.getElementById('panel');
     document.documentElement.style.setProperty('--panel-h', (panel ? panel.offsetHeight : 0) + 'px');
   }
@@ -3222,7 +3267,15 @@ function viewOStats() {
   document.addEventListener('click', e => {
     const b = e.target.closest('[data-a]');
     if (S.sound !== false) { audio(); unlockSpeech(); }
-    if (b && !b.disabled) dAct(b.dataset.a, b.dataset.v);
+    if (!b || b.disabled) return;
+    const a = b.dataset.a, v = b.dataset.v;
+    // Les écrans communs (répertoire, en ligne) sont toujours pilotés par dAct,
+    // quel que soit le mode. En mode dés, tout passe par dAct. En mode Tableau,
+    // les écrans du tableau (S.screen setup/game) passent par `act`.
+    const commonScreen = DS.screen === 'roster' || DS.screen === 'ojoin' || DS.screen === 'host'
+      || DS.screen === 'ogame' || DS.screen === 'ostats';
+    if (MODE !== 'table' || commonScreen) dAct(a, v);
+    else act(a, v);
   });
   document.addEventListener('input', e => {
     const i = e.target.dataset && e.target.dataset.name;
