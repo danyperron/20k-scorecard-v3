@@ -910,7 +910,7 @@ h1 span{color:var(--muted);font-weight:600}
 
   const KEY = '20k-scorecard-v1';
   const KEY_DES = '20k-scorecard-v1-des';
-  const VERSION = '3.82';
+  const VERSION = '3.83';
 
   // dice-mode motors
   const D = window.DiceEngine;
@@ -2827,17 +2827,17 @@ function olAskStats() {
       case 'logtoggle': OL.logAll = !OL.logAll; render(); break;
       case 'oleave': olDisconnect(); olStopPartyPoll(); DS.screen = 'setup-des'; break;
       case 'ostart': {  // l'hôte démarre la partie depuis le lobby
-        if (OL.myIndex !== 0) break;
-        if (!OL.connected) olBlockedAction(); break;
+        if (OL.myIndex !== 0) { OL.error = 'Vous n\'êtes pas l\'hôte : seul l\'hôte (index 0) peut débuter.'; render(); break; }
+        if (!OL.connected) { olBlockedAction(); break; }
         OL.error = '';
         olSend({ type: 'action', seq: ++OL.lastSeq, act: { type: 'start' } });
-        break; }
+        render(); break; }
       case 'orestart': {  // nouvelle partie avec les mêmes joueurs (tirage au sort)
-        if (OL.myIndex !== 0) break;
+        if (OL.myIndex !== 0) { OL.error = 'Seul l\'hôte peut relancer une partie.'; render(); break; }
         if (!OL.connected) olBlockedAction(); break;
         OL.error = '';
         olSend({ type: 'action', seq: ++OL.lastSeq, act: { type: 'restart' } });
-        break; }
+        render(); break; }
       case 'ostats': DS.screen = 'ostats'; OL.error = ''; olEnsureConn(); break;
       case 'odetail': OL.statsDetail = Number(v == null ? -1 : v); render(); break;   // détail lecture seule d'une partie
       case 'ostatsback': OL.statsDetail = -1; render(); break;
