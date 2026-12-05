@@ -243,6 +243,15 @@ h1 span{color:var(--muted);font-weight:600}
 .pchip .pnm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pchip .pstat{font:600 11px var(--num);color:var(--muted);white-space:nowrap}
 .pchip.on .pstat{color:var(--accent)}
+/* Ordre de jeu (sélection d'une partie Table) : liste des joueurs choisis, réordonnable. */
+.orderlist{display:flex;flex-direction:column;gap:6px;margin-top:4px}
+.oitem{display:flex;align-items:center;gap:10px;background:var(--surface);border:1px solid var(--line);border-radius:11px;padding:8px 10px}
+.oitem .orank{font:700 12px var(--num);color:var(--muted);min-width:30px}
+.oitem .oname{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px}
+.oitem .oops{display:flex;gap:6px}
+.oitem .oops .abtn{flex:none;min-height:34px;width:34px;padding:0;text-align:center}
+.oitem .oops .abtn.dis{opacity:.35}
+.oitem .oops .abtn:disabled{opacity:.3}
 .avat{width:30px;height:30px;border-radius:50%;color:#fff;display:inline-flex;align-items:center;justify-content:center;
   font:700 15px var(--num);flex:none;box-shadow:inset 0 -2px 0 rgba(0,0,0,.18)}
 .linkbtn{background:none;border:0;color:var(--accent);font-weight:600;font-size:14px;padding:6px 0;text-decoration:underline;cursor:pointer}
@@ -901,7 +910,7 @@ h1 span{color:var(--muted);font-weight:600}
 
   const KEY = '20k-scorecard-v1';
   const KEY_DES = '20k-scorecard-v1-des';
-  const VERSION = '3.81';
+  const VERSION = '3.82';
 
   // dice-mode motors
   const D = window.DiceEngine;
@@ -964,7 +973,7 @@ h1 span{color:var(--muted);font-weight:600}
 
   // ---- State -------------------------------------------------------------
   function fresh() {
-    return Object.assign(E.createGame([]), { screen: 'setup', count: 4, sound: true });
+    return Object.assign(E.createGame([]), { screen: 'setup', count: 4, sound: true, selected: [], playerIds: [] });
   }
   // Older or partial saves must never break the render: Engine.normalize fills
   // in what is missing.
@@ -1684,10 +1693,38 @@ h1 span{color:var(--muted);font-weight:600}
             break;
           }
           confirmStart = false;
-          S.names = Array.from({ length: S.count }, (_, i) => S.names[i] || `Joueur ${i + 1}`);
-          startGame(S.count); break;
+          // Démarre la partie Table avec les JOUEURS du répertoire sélectionnés,
+          // dans l'ordre choisi (S.selected). Repli : ancien compteur de joueurs.
+          const ids = (S.selected || []).filter(id => findPlayer(String(id)));
+          if (ids.length >= 2) {
+            S.names = ids.map(id => findPlayer(String(id)).name);
+            S.playerIds = ids.slice();
+          } else {
+            S.names = Array.from({ length: S.count }, (_, i) => S.names[i] || `Joueur ${i + 1}`);
+            S.playerIds = [];
+          }
+          startGame(S.names.length); break;
         case 'resume':
           confirmStart = false; S.screen = 'game'; msg = null; sheet = null; break;
+        case 'togsel': {   // sélectionner/désélectionner un joueur du répertoire (ordre = sélection)
+          const id = String(v);
+          S.selected = S.selected || [];
+          if (S.selected.includes(id)) S.selected = S.selected.filter(x => x !== id);
+          else S.selected = S.selected.concat(id);
+          S.selected = S.selected.filter(x => findPlayer(x));
+          // Garde le compteur aligné sur le nombre sélectionné (min 2 sinon 4).
+          S.count = Math.max(S.selected.length, S.count || 4);
+          break; }
+        case 'omove': {   // réordonner un joueur sélectionné (v = "id:dir", dir in up|down)
+          const [id, dir] = String(v).split(':');
+          const arr = (S.selected || []).slice();
+          const i = arr.indexOf(id);
+          if (i < 0) break;
+          const j = dir === 'up' ? i - 1 : i + 1;
+          if (j < 0 || j >= arr.length) break;
+          arr.splice(i, 1); arr.splice(j, 0, id);
+          S.selected = arr;
+          break; }
         case 'replay': startGame(S.players.length || S.count); break;
         case 'log': sheet = 'log'; break;
         case 'closelog': sheet = null; break;
@@ -1729,13 +1766,45 @@ h1 span{color:var(--muted);font-weight:600}
   };
 
   function viewSetup() {
-    const counts = [2, 3, 4, 5, 6].map(n =>
-      `<button data-a="count" data-v="${n}" aria-pressed="${S.count === n}">${n}</button>`).join('');
     const resume = resumable();
+    const sel = (S.selected || []).filter(id => findPlayer(String(id)));
     const lead = S.players.slice(0, 4).map((p, i) =>
       `${esc(S.names[i] || 'Joueur ' + (i + 1))} ${fmt(p.score)}`).join(' · ');
     const leadDes = DS.players.slice(0, 4).map((p, i) =>
       `${esc(DS.names[i] || 'Joueur ' + (i + 1))} ${fmt(p.score)}`).join(' · ');
+    // Sélection des joueurs du répertoire (au clic), ordre = sélection, réordonnable.
+    let playersHtml;
+    if (!roster.players.length) {
+      playersHtml = `<div class="roster-empty">Aucun joueur enregistré.
+        <button class="act slate" data-a="roster">Créer des joueurs</button></div>`;
+    } else {
+      const chips = roster.players.map(p => {
+        const on = sel.includes(String(p.id));
+        const st = playerStats(p);
+        return `<button class="pchip${on ? ' on' : ''}" data-a="togsel" data-v="${esc(p.id)}" aria-pressed="${on}">
+          <span class="avat" style="background:${p.color}">${esc((p.name[0] || '?').toUpperCase())}</span>
+          <span class="pnm">${esc(p.name)}</span>
+          <span class="pstat">${st.wins} 🏆 · ${st.points ? fmt(st.points) : 0} pts</span>
+        </button>`;
+      }).join('');
+      playersHtml = `<div class="pchips">${chips}</div>
+        <button class="linkbtn" data-a="roster">Gérer les joueurs · statistiques</button>`;
+    }
+    // L'ORDRE des joueurs sélectionnés (définit qui commence et le sens de rotation).
+    const orderHtml = sel.length
+      ? `<div class="orderlist">${sel.map((id, i) => {
+          const p = findPlayer(String(id)); if (!p) return '';
+          const marks = { 0: '1er', 1: '2e', 2: '3e', 3: '4e', 4: '5e', 5: '6e' };
+          const up = i === 0 ? ' dis' : '';
+          const dn = i === sel.length - 1 ? ' dis' : '';
+          return `<div class="oitem"><span class="orank">${marks[i] || (i + 1) + 'e'}</span>
+            <span class="avat" style="background:${p.color}">${esc((p.name[0] || '?').toUpperCase())}</span>
+            <span class="oname">${esc(p.name)}</span>
+            <span class="oops"><button class="abtn${up}" data-a="omove" data-v="${esc(id)}:up" ${i === 0 ? 'disabled' : ''}>▲</button>
+            <button class="abtn${dn}" data-a="omove" data-v="${esc(id)}:down" ${i === sel.length - 1 ? 'disabled' : ''}>▼</button></span></div>`;
+        }).join('')}</div>`
+      : '<p class="dsub">Sélectionnez au moins 2 joueurs ci-dessus pour démarrer.</p>';
+    const goDisabled = sel.length < 2;
     return `<div class="app"><div class="setup">
       <h1>20K <span>Scorecard</span></h1>
       <div class="modes">
@@ -1750,13 +1819,14 @@ h1 span{color:var(--muted);font-weight:600}
         <span class="rt"><b>Reprendre la partie en cours</b>
         <small>${lead}${S.players.length > 4 ? ' …' : ''}</small></span>${ICON.chev}
       </button>` : ''}
-      <div><h2>Nombre de joueurs</h2><div class="count">${counts}</div></div>
+      <div><h2>Joueurs (du répertoire)</h2>${playersHtml}</div>
+      <div><h2>Ordre de jeu</h2>${orderHtml}</div>
       <ul class="rules">
         <li>Premier score : <b>${fmt(MIN_OPEN)}</b> minimum</li>
         <li>Vol permis à partir de <b>${fmt(MIN_VOL)}</b></li>
         <li>Objectif exact : <b>${fmt(TARGET)}</b></li>
       </ul>
-      <button class="go${confirmStart ? ' danger' : ''}" data-a="start">${confirmStart ? 'Remplacer la partie en cours ?' : resume ? 'Nouvelle partie' : 'Commencer le jeu'}</button>
+      <button class="go${confirmStart ? ' danger' : ''}" data-a="start" ${goDisabled ? 'disabled' : ''}>${goDisabled ? '2 joueurs minimum' : (confirmStart ? 'Remplacer la partie en cours ?' : resume ? 'Nouvelle partie' : 'Commencer le jeu')}</button>
       <button class="act slate" data-a="roster" style="width:100%">👥 Gérer les joueurs · répertoire</button>
       <button class="act slate" data-a="online" style="width:100%">🌐 Jouer en ligne (parties & historique en ligne)</button>
       <button class="linkbtn" style="margin-top:6px" data-a="ostats">📊 Mes parties terminées en ligne</button>
