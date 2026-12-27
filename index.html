@@ -930,7 +930,7 @@ h1 span{color:var(--muted);font-weight:600}
 
   const KEY = '20k-scorecard-v1';
   const KEY_DES = '20k-scorecard-v1-des';
-  const VERSION = '3.87';
+  const VERSION = '3.88';
 
   // dice-mode motors
   const D = window.DiceEngine;
@@ -3017,24 +3017,28 @@ function viewOStats() {
         <button class="act slate" style="width:100%" data-a="oplayerback">← Retour aux statistiques</button>
       </div></div>`;
     }
-    // Détail lecture seule d'une partie terminée (clic sur une ligne ci-dessous).
+    // Détail lecture seule d'une partie (terminée ou interrompue — clic sur une ligne).
     if (OL.statsDetail >= 0 && sortedGames[OL.statsDetail]) {
       const g = sortedGames[OL.statsDetail];
+      const aborted = g.completed === false;
       const names = (g.players || []).map(pp => pp.name);
       const winName = (g.players && g.players[g.winner]) ? g.players[g.winner].name : '?';
       const date = new Date(g.ts).toLocaleDateString('fr-CA', { day: 'numeric', month: 'long', year: 'numeric' });
       const rows = g.players.map(pp => {
-        const won = pp === g.players[g.winner];
+        const won = !aborted && pp === g.players[g.winner];
         return `<div class="prow"><span class="avat" style="background:${won ? '#c9a227' : '#5d6878'}">${esc((pp.name[0] || '?').toUpperCase())}</span>
           <div class="pinfo"><b>${esc(pp.name)}${won ? ' <em>(gagnant)</em>' : ''}</b>
           <small>${fmt(pp.score)} points${won ? ' 🏆' : ''}</small></div></div>`;
       }).join('');
       const jlog = olLogRowsHtml(g.log, names);
+      const head = aborted
+        ? `<div class="dmsg">⏹ <b>Partie interrompue</b> — le ${esc(date)} · non comptée dans les stats des joueurs</div>`
+        : `<div class="dmsg good">🏆 <b>${esc(winName)}</b> gagne la partie du <b>${esc(date)}</b></div>`;
       return `<div class="app"><div class="setup">
         <div class="top"><button class="tool" data-a="ostatsback">← Retour</button></div>
-        <h1>Partie <span>terminée</span></h1>
-        <div class="dmsg good">🏆 <b>${esc(winName)}</b> gagne la partie du <b>${esc(date)}</b></div>
-        <h2>Scores finaux</h2><div class="plist">${rows}</div>
+        <h1>Partie <span>${aborted ? 'interrompue' : 'terminée'}</span></h1>
+        ${head}
+        <h2>Scores</h2><div class="plist">${rows}</div>
         ${jlog ? `<details class="des-log" open><summary>Tous les tours (${(g.log || []).length})</summary><div>${jlog}</div></details>` : '<p class="dsub">Aucun journal de tours enregistré pour cette partie (ancienne version).</p>'}
         <button class="act slate" style="width:100%" data-a="ostatsback">← Retour aux statistiques</button>
       </div></div>`;
@@ -3054,19 +3058,21 @@ function viewOStats() {
     }).join('');
     // Lignes cliquables -> détail lecture seule (plus récent d'abord, index dans sortedGames).
     const reg = sortedGames.map((g, idx) => {
-      const w = esc((g.players && g.players[g.winner]) ? g.players[g.winner].name : '?');
+      const aborted = g.completed === false;
+      const w = aborted ? '⏹ interrompue'
+        : esc((g.players && g.players[g.winner]) ? g.players[g.winner].name : '?');
       const d = new Date(g.ts).toLocaleDateString('fr-CA', { day: 'numeric', month: 'short' });
       const players = g.players.map(pp => `${esc(pp.name)} ${fmt(pp.score)}`).join(' · ');
       const nbT = (g.log || []).length;
       return `<button class="pastrow" data-a="odetail" data-v="${idx}">
-        <span class="rt"><b>🏆 ${w}</b><small>${esc(d)} · ${players}${nbT ? ` · ${nbT} tours` : ''} — voir le détail</small></span>${ICON.chev}</button>`;
+        <span class="rt"><b>${aborted ? '⏹' : '🏆'} ${w}</b><small>${esc(d)} · ${players}${nbT ? ` · ${nbT} tours` : ''}${aborted ? ' · non comptée' : ''} — voir le détail</small></span>${ICON.chev}</button>`;
     }).join('');
     return `<div class="app"><div class="setup">
       <h1>20K <span>stats en ligne</span></h1>
       ${OL.error ? `<div class="dmsg bad">${esc(OL.error)}</div>` : ''}
       <p class="dsub">Statistiques consolidées sur le serveur (toutes vos parties en ligne).</p>
       <div><h2>Par joueur du répertoire</h2><div class="plist">${rows || '<p class="dsub">Aucun joueur dans votre répertoire.</p>'}</div></div>
-      ${reg ? `<div class="past"><h2>Parties terminées en ligne</h2><div>${reg}</div></div>` : ''}
+      ${reg ? `<div class="past"><h2>Parties récentes en ligne</h2><div>${reg}</div></div>` : ''}
       <button class="act slate" style="width:100%" data-a="refreshstats">Actualiser</button>
       <button class="linkbtn" style="margin-top:10px" data-a="backdes">← Retour</button>
       <p class="version">Version ${VERSION}</p>
