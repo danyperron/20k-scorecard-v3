@@ -938,7 +938,7 @@ h1 span{color:var(--muted);font-weight:600}
 
   const KEY = '20k-scorecard-v1';
   const KEY_DES = '20k-scorecard-v1-des';
-  const VERSION = '3.89';
+  const VERSION = '3.90';
 
   // dice-mode motors
   const D = window.DiceEngine;
@@ -1182,6 +1182,8 @@ h1 span{color:var(--muted);font-weight:600}
   }
   function dBank(production, leftoverDice) {
     const p = DS.players[DS.current];
+    const who = DS.current;
+    const before = p.score;
     const isSteal = DS.phase === 'steal';
     const gain = isSteal ? DS.steal.gainToSteal : 0;   // gain volé (copie, rien ne change sur le volé)
     const bank = gain + production;
@@ -1205,10 +1207,26 @@ h1 span{color:var(--muted);font-weight:600}
       v: VERSION, g: DS.gameId, n: DS.log.length, t: Date.now(), p: DS.current, j: -1,
       dice: [], gained: bank, cumul: bank, comb: wasVol ? 'vol' : 'bank', kind: wasVol ? 'vol-bank' : 'bank'
     });
+    // Sons de progression (fanfare à 3500, voix « il reste X » ≤ 1500, alerte vol suivant).
+    const after = p.score;
+    let d = 0;
+    if (after !== DES_TARGET) {
+      if (before < MIN_VOL && after >= MIN_VOL && S.sound !== false) { setTimeout(fanfare, d); d += 1200; }
+      const rem = DES_TARGET - after;
+      if (rem <= 1500 && rem > 0 && S.sound !== false) { const txt = `${DS.names[who]}, il reste ${rem} points.`; setTimeout(() => say(txt), d); d += 3000; }
+    }
     dAdvance();
     if (DS.winner !== null) {
       dArchive();
       if (S.sound !== false) { victory(); say(DS.names[DS.winner] + ' gagne avec ' + E.fmt(DES_TARGET) + ' points!', null); }
+    } else if (S.sound !== false) {
+      // Le joueur suivant peut-il voler le gain qu'on vient d'encaisser ? (alerte sonore)
+      const nxt = DS.players[DS.current];
+      const vt = DS.prevTurn;
+      if (vt && vt.gain > 0 && vt.player !== DS.current && nxt.score >= T.VOL_PASSEPORT && T.canVol(nxt.score, vt.gain, 0, DES_TARGET)) {
+        const fx = (vt.gain >= (E.VOL_SOUND_MIN || 1000)) ? siren : buzzer;
+        setTimeout(fx, d);
+      }
     }
     DS.turn = null; DS.phase = 'idle'; DS.steal = null;
     return { wasVol, gain, bank };
@@ -2394,6 +2412,8 @@ h1 span{color:var(--muted);font-weight:600}
     order: '', stealGain: 0, keptByRoll: [], leaving: false, profile: null, stealSource: -1,
     logAll: false,
     wasMyTurn: false, myTurnPrimed: false,   // son « c'est à toi » quand le tour nous revient
+    lastScore: 0, scorePrimed: false,      // son progression (3500 / reste) quand notre score monte
+    volSounded: false,                     // son « vol possible » (une fois par offre)
     stats: { byName: {}, byId: {}, games: [] },
     parties: [], pendingReq: false, showCodeInput: false, pending: [], statsDetail: -1,
     playerDetail: -1,   // index du joueur sélectionné dans roster.players pour ses stats détaillées
@@ -2711,6 +2731,7 @@ h1 span{color:var(--muted);font-weight:600}
     OL.ws = null; OL.connected = false; OL.myIndex = -1; OL.code = ''; OL.members = [];
     OL.g = null; OL.myTurn = false; OL.turnProxy = null; OL.leaving = false;
     OL.wasMyTurn = false; OL.myTurnPrimed = false;   // reset du son « c'est à toi » par partie
+    OL.lastScore = 0; OL.scorePrimed = false; OL.volSounded = false;
     olStopReconnect();
     olStopRosterPoll();
     olStopPartyPoll();
@@ -2839,6 +2860,37 @@ function olAskStats() {
       OL.stealSource = -1; OL.stealGain = 0;
     }
     if (OL.g.winner !== null) OL.stealSource = -1;
+    // Sons de progression quand NOTRE score augmente (confirmation du serveur) :
+    // fanfare au passage de 3500 (droit de voler) + voix « il reste X » quand ≤ 1500.
+    if (OL.g.started && OL.myIndex >= 0 && OL.g.players && OL.g.players[OL.myIndex]) {
+      const sc = OL.g.players[OL.myIndex].score;
+      if (OL.scorePrimed && typeof OL.lastScore === 'number' && sc > OL.lastScore && OL.g.winner === null) {
+        const before = OL.lastScore;
+        let d = 60;
+        if (before < MIN_VOL && sc >= MIN_VOL && S.sound !== false) { setTimeout(fanfare, d); d += 1200; }
+        const rem = DES_TARGET - sc;
+        if (rem <= 1500 && rem > 0 && S.sound !== false) {
+          const nm = OL.g.names && OL.g.names[OL.myIndex];
+          setTimeout(() => say(`${nm || 'Vous'}, il reste ${rem} points.`), d);
+        }
+      }
+      OL.lastScore = sc;
+      OL.scorePrimed = true;
+    }
+    // Alerte sonore « vol possible » pour le joueur courant (gain volable ≥ VOL_SOUND_MIN).
+    if (OL.g.started) {
+      const vt = OL.g.prevTurn;
+      const curP = (OL.g.players || [])[OL.g.current];
+      const canSteal = OL.g.winner === null && vt && vt.gain > 0 && vt.player !== OL.g.current
+        && curP && typeof curP.score === 'number' && curP.score >= T.VOL_PASSEPORT
+        && T.canVol(curP.score, vt.gain, 0, DES_TARGET);
+      if (canSteal && !OL.volSounded && S.sound !== false) {
+        OL.volSounded = true;
+        const fx = vt.gain >= (E.VOL_SOUND_MIN || 1000) ? siren : buzzer;
+        setTimeout(fx, 900);
+      }
+      if (!canSteal) OL.volSounded = false;
+    }
     OL.wasMyTurn = OL.myTurn;
   }
   function onlineCount() { return OL.members.filter(m => m.online !== false).length; }
