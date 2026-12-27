@@ -63,6 +63,14 @@ button:disabled{cursor:not-allowed}
 .top{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;padding-block:14px 12px}
 h1{font:700 26px/1 var(--num);margin:0;letter-spacing:.01em}
 h1 span{color:var(--muted);font-weight:600}
+/* Badge de version (header, visible même en cours de partie). */
+.verchip{display:inline-block;margin-left:8px;padding:3px 8px;border-radius:999px;background:var(--accent-soft,#eef3ff);
+  color:var(--accent,#2455c4);font:700 11px var(--num);letter-spacing:.04em;vertical-align:middle;white-space:nowrap}
+/* Bandeau « nouvelle version disponible » (overlay fixe, en haut). */
+.ver-banner{position:fixed;top:12px;left:0;right:0;z-index:9999;display:flex;justify-content:center;padding:0 12px}
+.ver-banner .vbb{font:700 14px var(--num);color:#fff;background:var(--accent,#2455c4);border:0;border-radius:12px;
+  padding:12px 18px;box-shadow:0 6px 18px rgba(0,0,0,.25);cursor:pointer;animation:vbpop .25s ease}
+@keyframes vbpop{from{transform:translateY(-8px);opacity:0}to{transform:none;opacity:1}}
 .tools{display:flex;gap:6px;flex-wrap:wrap}
 .tool{height:38px;padding:0 12px;border-radius:10px;border:1px solid var(--line);background:var(--surface);color:var(--fg);
   font-weight:600;font-size:14px;display:inline-flex;align-items:center;gap:6px}
@@ -930,7 +938,7 @@ h1 span{color:var(--muted);font-weight:600}
 
   const KEY = '20k-scorecard-v1';
   const KEY_DES = '20k-scorecard-v1-des';
-  const VERSION = '3.88';
+  const VERSION = '3.89';
 
   // dice-mode motors
   const D = window.DiceEngine;
@@ -2097,7 +2105,7 @@ h1 span{color:var(--muted);font-weight:600}
     const w = DS.winner;
     return `<div class="app">
       <header class="top">
-        <h1>20K <span>Dés</span></h1>
+        <h1>20K <span>Dés</span> <span class="verchip">v${esc(VERSION)}</span></h1>
         <div class="tools">
           <button class="tool" data-a="deslog" aria-label="Exporter l'historique des jets" title="Exporter jets">Historique</button>
           <button class="tool sound" data-a="sound" aria-label="${S.sound === false ? 'Activer le son' : 'Couper le son'}" title="${S.sound === false ? 'Son coupé' : 'Son activé'}">${S.sound === false ? ICON.mute : ICON.sound}</button>
@@ -2318,7 +2326,7 @@ h1 span{color:var(--muted);font-weight:600}
     const w = S.winner;
     return `<div class="app">
       <header class="top">
-        <h1>20K <span>Scorecard</span></h1>
+        <h1>20K <span>Scorecard</span> <span class="verchip">v${esc(VERSION)}</span></h1>
         <div class="tools">
           <button class="tool icon undo" data-a="undo" aria-label="Annuler le dernier tour" title="Annuler" ${S.past.length ? '' : 'disabled'}>${ICON.undo}</button>
           <button class="tool icon redo" data-a="redo" aria-label="Refaire le tour annulé" title="Refaire" ${S.future.length ? '' : 'disabled'}>${ICON.redo}</button>
@@ -3247,7 +3255,7 @@ function viewOStats() {
     return `<div class="app"><div class="ogame">
       <div class="top"><button class="tool" data-a="oleave">← Quitter</button>
         <span class="rcode small"><b>#${esc(OL.code)}</b></span></div>
-      <h1>20K <span>en ligne</span></h1>
+      <h1>20K <span>en ligne</span> <span class="verchip">v${esc(VERSION)}</span></h1>
       ${olReconnectingBanner()}
       ${orderBanner}
       ${banner}
@@ -3374,6 +3382,36 @@ function viewOStats() {
     </div>`;
   }
 
+  // ---- Détection d'une nouvelle version publiée ---------------------------
+  // Le service worker est « network first » pour la navigation : un rechargement simple
+  // suffit à obtenir la dernière version. Ici on le SIGNALE à l'utilisateur pendant une
+  // partie, en comparant la version servie (index.html ?probe=ts, bypass cache) à celle
+  // chargée (VERSION). Le bandeau d'alerte est un overlay fixe, visible sur tous les écrans.
+  let onlineVersion = '';
+  function pollNewVersion() {
+    if (typeof fetch !== 'function') return;
+    if (document.visibilityState === 'hidden') return;
+    fetch('./index.html?probe=' + Date.now(), { cache: 'no-store' })
+      .then(r => r.text())
+      .then(html => {
+        const m = html.match(/VERSION = '([0-9.]+)'/);
+        if (m && m[1] && m[1] !== VERSION && m[1] !== onlineVersion) { onlineVersion = m[1]; render(); }
+      })
+      .catch(() => {});
+  }
+  // Ajoute/retire le bandeau « nouvelle version » dans le render (overlay fixed).
+  function syncNewVersionBanner() {
+    const vb = document.getElementById('ver-banner');
+    if (onlineVersion && onlineVersion !== VERSION) {
+      if (!vb) {
+        const b = document.createElement('div');
+        b.className = 'ver-banner'; b.id = 'ver-banner';
+        b.innerHTML = `<button class="vbb" data-a="verreload">⬆ Nouvelle version ${esc(onlineVersion)} disponible — Recharger</button>`;
+        document.body.appendChild(b);
+      }
+    } else if (vb) { vb.remove(); }
+  }
+
   const root = document.getElementById('root');
   function render() {
     // Routage selon le mode : « table » = saisie manuelle (écrans S), « des »
@@ -3405,6 +3443,7 @@ function viewOStats() {
     root.innerHTML = html;
     const panel = document.getElementById('panel');
     document.documentElement.style.setProperty('--panel-h', (panel ? panel.offsetHeight : 0) + 'px');
+    syncNewVersionBanner();
   }
   function renameDes(i, name) {
     if (i >= 0 && i < DS.names.length) { DS.names[i] = String(name == null ? '' : name); saveDes(); }
@@ -3419,6 +3458,7 @@ function viewOStats() {
     if (S.sound !== false) { audio(); unlockSpeech(); }
     if (!b || b.disabled) return;
     const a = b.dataset.a, v = b.dataset.v;
+    if (a === 'verreload') { location.reload(); return; }   // nouvelle version → recharger
     // Les écrans communs (répertoire, en ligne) sont toujours pilotés par dAct,
     // quel que soit le mode. En mode dés, tout passe par dAct. En mode Tableau,
     // les écrans du tableau (S.screen setup/game) passent par `act`.
@@ -3477,6 +3517,13 @@ function viewOStats() {
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
   }
+
+  // Vérifie périodiquement (et quand l'onglet revient au premier plan) s'il y a une
+  // nouvelle version publiée : 2 min d'intervalle + au focus.
+  setTimeout(pollNewVersion, 2500);
+  setInterval(pollNewVersion, 2 * 60 * 1000);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') pollNewVersion(); });
+  window.addEventListener('focus', pollNewVersion);
 
   render();
   // Synchronise en arrière-plan le répertoire partagé + stats serveur : ainsi TOUS les
