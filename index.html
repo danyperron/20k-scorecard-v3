@@ -661,7 +661,7 @@ h1 span{color:var(--muted);font-weight:600}
     return null;
   }
 
-  // N dés identiques (N>=3). Si N<3, ne compte pas comme combinaison (juste unités).
+  // N dés identiques (>=3) sur UNE face — brelan simple.
   function groupement(dice) {
     // trouve la face ayant le plus grand nombre de dés identiques >= 3
     var counts = {};
@@ -680,39 +680,51 @@ h1 span{color:var(--muted);font-weight:600}
     return { face: best, count: bestN, base: base, points: points, name: 'brelan' };
   }
 
+  // Cumul de TOUS les brelans d'un même lancer (faces distinctes) :
+  //  333444 -> 300 + 400 = 700 ; les 6 dés comptent (relance complète).
+  // Retourne { points, name, face/faces, used } ; used = valeurs des dés comptés.
+  function brelansMultiples(dice) {
+    var counts = {};
+    dice.forEach(function (d) { counts[d] = (counts[d] || 0) + 1; });
+    var total = 0;
+    var used = [];
+    var faces = [];
+    Object.keys(counts).forEach(function (k) {
+      var face = Number(k), n = counts[k];
+      if (n >= 3) {
+        var base = face === 1 ? 1000 : face * 100;
+        var pts = base;
+        for (var i = 3; i < n; i++) pts *= 2;
+        total += pts;
+        faces.push(face);
+        for (var j = 0; j < n; j++) used.push(face);
+      } else if (face === 1 || face === 5) {
+        // unité libre (pas assez pour un brelan)
+        total += face === 1 ? UNIT_1 * n : UNIT_5 * n;
+        for (var u = 0; u < n; u++) used.push(face);
+      }
+    });
+    if (total === 0) return null;
+    var name = faces.length >= 2 ? 'brelans' : (used.length > 3 ? 'brelan+' : 'brelan');
+    return { points: total, name: name, faces: faces, used: used };
+  }
+
   // ---- Évaluation d'UN lancer ----------------------------------------------
   // Retourne le MEILLEUR score et la combinaison retenue, ou null si aucun point.
+  // `used` liste les valeurs des dés qui comptent (pour « dés disponibles »).
   function scoreDice(values) {
     if (!isRoll(values)) return { error: 'roll invalide' };
     var dice = values.slice();
 
     var s = suite(dice);
-    if (s) return s;                          // la suite consomme tout
+    if (s) { s.used = dice.slice(); return s; }          // la suite consomme tout
 
     var tp = troisPaires(dice);
-    if (tp) return tp;                        // 3 paires consomme tout
+    if (tp) { tp.used = dice.slice(); return tp; }        // 3 paires consomme tout
 
-    var g = groupement(dice);
-    if (g) {
-      // On a un brelan/plus. Les unités libres (1/5 PAS dans le brelan) s'ajoutent.
-      var toRemove = {};
-      var remaining = dice.slice();
-      // retire les g.count dés de la face g.face
-      var removed = 0;
-      var kept = [];
-      remaining.forEach(function (d) {
-        if (d !== g.face) kept.push(d);
-        else if (removed >= g.count) kept.push(d);
-        else removed++;
-      });
-      // les 1 et 5 restants (hors brelan) s'ajoutent comme unités libres.
-      var units = 0;
-      kept.forEach(function (d) { units += (d === 1 ? UNIT_1 : d === 5 ? UNIT_5 : 0); });
-      g.points += units;
-      g.name = g.count >= 4 ? 'brelan+' : 'brelan';
-      g.unitsAdded = units;
-      return g;
-    }
+    // Cumul des brelans (une face ≥3) + unités libres 1/5 hors de tout brelan.
+    var b = brelansMultiples(dice);
+    if (b) return b;
 
     // Sinon, pas de combinaison : seulement les unités 1 et 5.
     var p = 0;
@@ -721,8 +733,9 @@ h1 span{color:var(--muted);font-weight:600}
       if (d === 1) { p += UNIT_1; n1++; }
       else if (d === 5) { p += UNIT_5; n5++; }
     });
-    if (p === 0) return { points: 0, name: 'rien', dice: dice.slice() };
-    return { points: p, name: 'unites', n1: n1, n5: n5, dice: dice.slice() };
+    if (p === 0) return { points: 0, name: 'rien', dice: dice.slice(), used: [] };
+    return { points: p, name: 'unites', n1: n1, n5: n5, dice: dice.slice(),
+      used: dice.filter(function (d) { return d === 1 || d === 5; }) };
   }
 
   // Score minimal d'un vol ("dés restants"). True si >= VOL_MIN.
@@ -782,6 +795,8 @@ h1 span{color:var(--muted);font-weight:600}
   // Quels dés sont "actifs" (à garder) pour ce lancer ?
   // Retourne la liste des valeurs à garder (celles qui rapportent).
   function activeToKeep(hand, res) {
+    // Le moteur de dés liste exactement les dés qui comptent (unités + brelans cumulés).
+    if (res && Array.isArray(res.used)) return res.used.slice();
     if (res.name === 'suite') return hand.slice();
     if (res.name === 'troisPaires') return hand.slice();
     if (res.name === 'brelan' || res.name === 'brelan+') {
@@ -915,7 +930,7 @@ h1 span{color:var(--muted);font-weight:600}
 
   const KEY = '20k-scorecard-v1';
   const KEY_DES = '20k-scorecard-v1-des';
-  const VERSION = '3.86';
+  const VERSION = '3.87';
 
   // dice-mode motors
   const D = window.DiceEngine;
@@ -1864,6 +1879,11 @@ h1 span{color:var(--muted);font-weight:600}
 
   // ---- Mode dés : rendu ---------------------------------------------------
   function dGlyph(v) { return DICE_GLYPH[v] || String(v); }
+  // Libellé lisible d'une combinaison aux dés (retourne le nom tel quel sinon).
+  function dCombLabel(name) {
+    if (name === 'brelans') return '2 brelans';
+    return name;
+  }
 
   // Une face de dé « réaliste » : grille 3×3 de points disposés comme un vrai dé.
   // PIPS[v] = couples [ligne, colonne] où poser un point (0-indexé).
@@ -3275,7 +3295,7 @@ function viewOStats() {
       const keptBlock = keptHtml.length
         ? `<div class="dgroup"><small>Dés tenus (${keptHtml.length})</small><div class="div">${keptHtml.map(die).join('')}</div></div>` : '';
       const sense = inSteal ? 'Vol · ' : '';
-      const comb = (tp.combinaison && tp.combinaison !== 'unités') ? ` · <b>${esc(tp.combinaison)}</b>` : '';
+      const comb = (tp.combinaison && tp.combinaison !== 'unités') ? ` · <b>${esc(dCombLabel(tp.combinaison, tp.faces))}</b>` : '';
       const hint = tp.allScored ? `<p class="dhint">Tous les dés ont rapporté : on relance les 6.</p>`
         : (myScore === 0 && tp.score >= 0 && tp.score < T.OUVRAGE
             ? `<p class="dhint">Premier score : il faut ${fmt(T.OUVRAGE)} points pour pouvoir encaisser.</p>`
@@ -3341,7 +3361,7 @@ function viewOStats() {
     // Les dés du jet courant : tenus (kept) colorés, sinon gris.
     const current = (t.inHand || []).map(v => ({ v, jet: curJet, kept: keptCur.includes(v) }));
     const keptBlock = keptHtml.length ? `<div class="dgroup"><small>Dés tenus (${keptHtml.length})</small><div class="div">${keptHtml.map(v => ({ v, jet: 0, kept: true })).map(die).join('')}</div></div>` : '';
-    const comb = (t.combinaison && t.combinaison !== 'unités') ? ` · <b>${esc(t.combinaison)}</b>` : '';
+    const comb = (t.combinaison && t.combinaison !== 'unités') ? ` · <b>${esc(dCombLabel(t.combinaison, t.faces))}</b>` : '';
     return `<div class="dgrid">${keptBlock}
       <div class="dgroup"><small>${esc(who)} · lancer n°${curJet} : ${fmt(t.gained || 0)} pts${comb}</small><div class="div">${current.map(die).join('')}</div></div>
       <p class="dturn"><span class="dlab">Total du tour</span><span class="damt">${fmt(t.score || 0)}</span></p>
