@@ -938,7 +938,7 @@ h1 span{color:var(--muted);font-weight:600}
 
   const KEY = '20k-scorecard-v1';
   const KEY_DES = '20k-scorecard-v1-des';
-  const VERSION = '3.90';
+  const VERSION = '3.91';
 
   // dice-mode motors
   const D = window.DiceEngine;
@@ -1551,6 +1551,11 @@ h1 span{color:var(--muted);font-weight:600}
       if (actx.state === 'suspended') actx.resume();
       return actx;
     } catch (e) { return null; }
+  }
+  // L'audio est-il jouable MAINTENANT ? (le navigateur bloque tant qu'aucune
+  // interaction n'a eu lieu ; après le premier geste, state === 'running'.)
+  function audioReady() {
+    try { const a = audio(); return !!(a && a.state === 'running'); } catch (e) { return false; }
   }
   function siren() {
     if (S.sound === false) return;
@@ -2878,13 +2883,16 @@ function olAskStats() {
       OL.scorePrimed = true;
     }
     // Alerte sonore « vol possible » pour le joueur courant (gain volable ≥ VOL_SOUND_MIN).
+    // Ne sonne que pour le joueur QUI PEUT voler, une fois par offre, et SEULEMENT si
+    // l'audio est débloqué — sinon on garde volSounded=false et le prochain état re-tentera
+    // (sinon la 1re offre sonnerait jamais quand le navigateur bloque l'audio avant un clic).
     if (OL.g.started) {
       const vt = OL.g.prevTurn;
       const curP = (OL.g.players || [])[OL.g.current];
       const canSteal = OL.g.winner === null && vt && vt.gain > 0 && vt.player !== OL.g.current
         && curP && typeof curP.score === 'number' && curP.score >= T.VOL_PASSEPORT
         && T.canVol(curP.score, vt.gain, 0, DES_TARGET);
-      if (canSteal && !OL.volSounded && S.sound !== false) {
+      if (canSteal && OL.myIndex === OL.g.current && !OL.volSounded && S.sound !== false && audioReady()) {
         OL.volSounded = true;
         const fx = vt.gain >= (E.VOL_SOUND_MIN || 1000) ? siren : buzzer;
         setTimeout(fx, 900);
@@ -3505,6 +3513,10 @@ function viewOStats() {
     if (el) el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   }
 
+  // Débloque l'audio à la TOUTE PREMIÈRE interaction (même hors bouton) : les
+  // navigateurs gardent l'AudioContext 'suspended' tant qu'aucun geste n'a eu lieu,
+  // ce qui rendrait muets les sons déclenchés par événement (ex. « vol possible »).
+  document.addEventListener('pointerdown', () => { if (S.sound !== false) { audio(); unlockSpeech(); } }, { once: true });
   document.addEventListener('click', e => {
     const b = e.target.closest('[data-a]');
     if (S.sound !== false) { audio(); unlockSpeech(); }
